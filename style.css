@@ -111,7 +111,8 @@ th{color:var(--muted);font-weight:500}
 .f>span{font-size:12.5px;color:var(--muted)}
 .f input,.f select,.f textarea{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px;width:100%;font-size:16px}
 .f textarea{font-size:12px;font-family:ui-monospace,Menlo,monospace;min-height:90px}
-.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.row2>*{min-width:0}
 .tg{display:flex;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;gap:10px}
 .tg .lbl{display:flex;flex-direction:column}
 .tg .lbl small{color:var(--muted);font-size:11.5px}
@@ -150,6 +151,9 @@ input[type=number]{-moz-appearance:textfield}
 .rule.ended{opacity:.55}
 .joblist + .primary{margin-bottom:4px}
 .raise{border:1px solid var(--line);border-radius:12px;padding:10px 10px 8px;margin-bottom:8px}
-.raise .row2 .f{margin-bottom:6px;min-width:0}
+.raise .f{margin-bottom:8px}
+/* 아이폰 Safari의 날짜 칸은 기본 너비가 있어 칸 밖으로 삐져나감 → 다른 입력칸과 같은 크기로 고정 */
+.f input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;min-height:45px}
+.f input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .rfoot{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .rfoot .note{margin:0}

@@ -636,8 +636,8 @@ function openJob(id) {
 }
 function raiseRow(from = '', wage = '') {
   return `<div class="raise">
-    <div class="row2"><label class="f"><span>언제부터</span><input type="date" class="rFrom" value="${esc(from)}"></label>
-      <label class="f"><span>바뀌는 시급 (원)</span><input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" class="rWage" value="${esc(wage)}"></label></div>
+    <label class="f"><span>언제부터</span><input type="date" class="rFrom" value="${esc(from)}"></label>
+    <label class="f"><span>바뀌는 시급 (원)</span><input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" class="rWage" value="${esc(wage)}"></label>
     <div class="rfoot"><span class="note rNote"></span><button type="button" class="small-btn danger" data-act="delRaise">삭제</button></div>
   </div>`;
 }
