@@ -28,14 +28,27 @@ const esc = s => String(s ?? '').replace(/[&<>"'`]/g, c => ({ '&': '&amp;', '<':
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const minWage = date => (MIN_WAGE.find(w => date >= w.from) || MIN_WAGE[MIN_WAGE.length - 1]).wage;
 const t10 = x => Math.floor(x / 10) * 10; // 10원 미만 절사
+// 그 날짜에 적용되는 시급: 시작일이 지난 인상 중 가장 최근 것, 없으면 처음 시급
+const wageAt = (job, date) => (job.raises || []).reduce((w, r) => date >= r.from ? r.wage : w, Number(job.wage) || 0);
 
 /* ---------- 데이터 검증 (저장된 값·가져온 파일 모두 이걸 통과해야 화면에 쓰임) ---------- */
 const RX = { hex: /^#[0-9a-fA-F]{6}$/, date: /^\d{4}-\d{2}-\d{2}$/, time: /^([01]\d|2[0-3]):[0-5]\d$/, month: /^\d{4}-\d{2}$/, id: /^[A-Za-z0-9_-]{1,40}$/ };
 const num = (v, def = 0, lo = 0, hi = 1e9) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
 const str = (v, max) => String(v ?? '').slice(0, max);
+// 시급 인상 내역: 날짜순, 같은 날짜는 마지막 값. 없으면 항목 자체를 넣지 않아 예전 기록과 똑같이 유지
+function cleanRaises(list) {
+  const byDate = new Map();
+  (Array.isArray(list) ? list : []).forEach(r => {
+    const wage = Math.round(num(r && r.wage, 0, 0, 1e6));
+    if (r && RX.date.test(r.from) && wage > 0) byDate.set(r.from, wage);
+  });
+  const raises = [...byDate].sort((a, b) => a[0].localeCompare(b[0])).slice(-100).map(([from, wage]) => ({ from, wage }));
+  return raises.length ? { raises } : {};
+}
 function clean(d) {
   if (!d || typeof d !== 'object' || !Array.isArray(d.jobs) || !Array.isArray(d.shifts)) throw new Error('형식이 맞지 않아요');
   const jobs = d.jobs.filter(j => j && RX.id.test(j.id)).slice(0, 50).map((j, i) => ({
+    ...cleanRaises(j.raises),
     id: j.id, name: str(j.name, 30) || '알바', color: RX.hex.test(j.color) ? j.color : PALETTE[i % PALETTE.length],
     wage: num(j.wage, 0, 0, 1e6), payday: Math.round(num(j.payday, 10, 1, 31)), payNext: !!j.payNext,
     size5: !!j.size5, juhyu: j.juhyu !== false, deduct: ['none', '33', 'ins'].includes(j.deduct) ? j.deduct : 'none',
@@ -183,7 +196,7 @@ function calcShift(s, job) {
   const work = total - brk;
   const nightRaw = ov(st, en, 0, 360) + ov(st, en, 1320, 1800) + ov(st, en, 2760, 2880); // 22:00~06:00
   const nightMin = total ? nightRaw * work / total : 0; // 휴게시간은 비율로 차감
-  const w = Number(job.wage) || 0;
+  const w = wageAt(job, s.date);
   const r = { total, work, nightMin, base: 0, nightPay: 0, otPay: 0, holPay: 0, pay: 0 };
   if (s.absent) return r;
   r.base = work / 60 * w;
@@ -213,7 +226,7 @@ function juhyuForWeek(job, mon) {
   if (!job.juhyu) reason = '미적용';
   else if (absent) reason = '결근 있음';
   else if (hours < 15) reason = '15시간 미만';
-  else pay = Math.min(hours, 40) / 40 * 8 * job.wage;
+  else pay = Math.min(hours, 40) / 40 * 8 * wageAt(job, days[6]); // 주휴일(일요일) 시급 기준
   return { mon: days[0], sun: days[6], hours, pay, reason };
 }
 function deduct(gross, type, month) {
@@ -236,7 +249,7 @@ function monthJob(job, y, m) {
     if (s.absent) { r.absentDays++; return; }
     const c = calcShift(s, job);
     r.dates.add(s.date); r.work += c.work; r.base += c.base; r.night += c.nightPay; r.ot += c.otPay; r.hol += c.holPay;
-    if (job.wage < minWage(s.date)) r.belowMin = true;
+    if (wageAt(job, s.date) < minWage(s.date)) r.belowMin = true;
   });
   r.weeks = weeksEndingInMonth(y, m).map(mon => juhyuForWeek(job, mon)).filter(Boolean);
   r.juhyu = r.weeks.reduce((a, w) => a + w.pay, 0);
@@ -346,7 +359,9 @@ function renderPay() {
   t.per.forEach(({ job: j, r }) => {
     const rows = [];
     rows.push(['근무', `${r.dates.size}일 · ${fmtH(r.work)}`]);
-    rows.push([`기본급 (시급 ${j.wage.toLocaleString()}원)`, won(r.base)]);
+    const mk = `${view.y}-${pad(view.m + 1)}`, lastDay = new Date(view.y, view.m + 1, 0).getDate();
+    const wages = [wageAt(j, mk + '-01'), ...(j.raises || []).filter(x => x.from > mk + '-01' && x.from <= `${mk}-${pad(lastDay)}`).map(x => x.wage)];
+    rows.push([`기본급 (시급 ${wages.map(w => w.toLocaleString()).join(' → ')}원)`, won(r.base)]);
     if (j.size5) { rows.push(['야간수당 (22~06시 +50%)', won(r.night)]); rows.push(['연장수당 (8시간 초과 +50%)', won(r.ot)]); rows.push(['휴일수당', won(r.hol)]); }
     rows.push(['주휴수당', won(r.juhyu)]);
     const xp = r.extras.filter(x => x.kind === 'plus'), xm = r.extras.filter(x => x.kind === 'minus');
@@ -379,12 +394,16 @@ function renderPay() {
     <div class="r sep net"><span>실수령</span><span>${won(t.net)}</span></div></div></div>`;
   return h;
 }
+function nextRaiseText(j) {
+  const n = (j.raises || []).find(r => r.from > ymd(now));
+  return n ? `<small style="display:block;color:var(--accent)">${n.from.replace(/-/g, '.')}부터 ${n.wage.toLocaleString()}원</small>` : '';
+}
 function renderJobs() {
   let h = '<div class="joblist">';
   if (!S.jobs.length) h += '<div class="empty-state"><b>등록된 알바가 없어요</b>알바를 추가하면 달력에 근무를 넣을 수 있어요.</div>';
   S.jobs.forEach(j => {
     h += `<div class="card"><span class="dot" style="background:${j.color};width:14px;height:14px"></span>
-      <div class="meta"><b>${esc(j.name)}</b><small>시급 ${j.wage.toLocaleString()}원 · ${j.size5 ? '5인 이상' : '5인 미만'} · ${DED_LABEL[j.deduct]} · ${j.payNext ? '익월' : '당월'} ${j.payday}일 지급</small></div>
+      <div class="meta"><b>${esc(j.name)}</b><small>시급 ${wageAt(j, ymd(now)).toLocaleString()}원 · ${j.size5 ? '5인 이상' : '5인 미만'} · ${DED_LABEL[j.deduct]} · ${j.payNext ? '익월' : '당월'} ${j.payday}일 지급</small>${nextRaiseText(j)}</div>
       <button class="small-btn" data-act="editJob" data-id="${esc(j.id)}">수정</button></div>`;
   });
   h += '</div><button class="primary block" data-act="newJob">+ 알바 추가</button>';
@@ -463,7 +482,7 @@ function renderSettings() {
     · <b>4대보험</b>: 국민연금·건강보험·장기요양·고용보험을 떼요 (근로소득세는 아직 계산에 없어요)<br>
     · <b>최저시급</b>: 2026년 10,320원, 2027년 10,700원
   </div>
-  <div class="note" style="text-align:center;margin:14px 0">알바노트 v1.1 · 기록은 외부로 전송되지 않아요</div>`;
+  <div class="note" style="text-align:center;margin:14px 0">알바노트 v1.2 · 기록은 외부로 전송되지 않아요</div>`;
 }
 
 function emptyJobs() {
@@ -570,7 +589,7 @@ function previewShift() {
   const extra = [c.nightPay && `야간 +${won(c.nightPay)}`, c.otPay && `연장 +${won(c.otPay)}`, c.holPay && `휴일 +${won(c.holPay)}`].filter(Boolean).join(' · ');
   const repLine = rep && rep.value === 'weekly' ? `<br>🔁 매주 ${WK[parseYMD(v.date).getDay()]}요일 반복` : '';
   el.innerHTML = `${fmtH(c.work)} 근무${c.nightMin >= 1 ? ` · 야간 ${fmtH(c.nightMin)}` : ''}${toMin(v.end) <= toMin(v.start) ? ' · 다음날 퇴근' : ''}<br>하루 예상 <b>${won(c.pay)}</b>${extra ? `<br><small>${extra}</small>` : ''}${repLine}
-    ${j.wage < minWage(v.date) ? `<div class="warn">이 날짜의 최저시급(${minWage(v.date).toLocaleString()}원)보다 시급이 낮아요</div>` : ''}`;
+    ${wageAt(j, v.date) < minWage(v.date) ? `<div class="warn">이 날짜의 최저시급(${minWage(v.date).toLocaleString()}원)보다 시급이 낮아요</div>` : ''}`;
 }
 function openRuleEnd(rid) {
   const r = S.repeats.find(x => x.id === rid); if (!r) return;
@@ -590,6 +609,10 @@ function openJob(id) {
     <div class="f"><span>색상</span><div class="colors" id="jColors">${PALETTE.map(c => `<button type="button" data-color="${c}" class="${c === v.color ? 'sel' : ''}" style="background:${c}" aria-label="색상"></button>`).join('')}</div></div>
     <label class="f"><span>시급 (원)</span>${numInput('jWage', v.wage, '10700')}</label>
     <div class="note" id="jWageNote" style="margin:-4px 0 10px"></div>
+    <div class="sec-title" style="margin-top:12px">시급 인상</div>
+    <div class="note" style="margin:-4px 0 10px">시급이 오르면 위 칸은 그대로 두고, 여기에 언제부터 얼마인지 추가하세요. 그 전 기록은 예전 시급으로 계산돼요.</div>
+    <div id="jRaises">${(v.raises || []).map(r => raiseRow(r.from, r.wage)).join('')}</div>
+    <button type="button" class="ghost block" data-act="addRaise" style="margin-bottom:12px">+ 시급 인상 추가</button>
     <div class="row2">
       <label class="f"><span>급여일</span><select id="jPayday">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${v.payday === i + 1 ? 'selected' : ''}>매월 ${i + 1}일</option>`).join('')}</select></label>
       <label class="f"><span>지급 시점</span><select id="jPayNext"><option value="1" ${v.payNext ? 'selected' : ''}>다음 달 (익월)</option><option value="0" ${!v.payNext ? 'selected' : ''}>그 달 (당월)</option></select></label>
@@ -608,6 +631,36 @@ function openJob(id) {
   const note = () => { const w = digits($('#jWage').value), mw = minWage(ymd(now));
     $('#jWageNote').innerHTML = w && w < mw ? `<span style="color:var(--warn)">현재 최저시급 ${mw.toLocaleString()}원보다 낮아요</span>` : '최저시급: 2026년 10,320원 · 2027년 10,700원'; };
   $('#jWage').addEventListener('input', note); note();
+  $('#sheet').oninput = $('#sheet').onchange = previewRaises;
+  previewRaises();
+}
+function raiseRow(from = '', wage = '') {
+  return `<div class="raise">
+    <div class="row2"><label class="f"><span>언제부터</span><input type="date" class="rFrom" value="${esc(from)}"></label>
+      <label class="f"><span>바뀌는 시급 (원)</span><input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" class="rWage" value="${esc(wage)}"></label></div>
+    <div class="rfoot"><span class="note rNote"></span><button type="button" class="small-btn danger" data-act="delRaise">삭제</button></div>
+  </div>`;
+}
+function previewRaises() {
+  document.querySelectorAll('#jRaises .raise').forEach(row => {
+    const from = row.querySelector('.rFrom').value, w = digits(row.querySelector('.rWage').value), el = row.querySelector('.rNote');
+    if (!RX.date.test(from)) { el.textContent = '날짜를 골라주세요'; return; }
+    const low = w && w < minWage(from);
+    el.textContent = `${Number(from.slice(5, 7))}월 ${Number(from.slice(8))}일 ${WK[parseYMD(from).getDay()]}요일부터` + (low ? ` · 최저시급 ${minWage(from).toLocaleString()}원보다 낮아요` : '');
+    el.style.color = low ? 'var(--warn)' : '';
+  });
+}
+// 화면의 인상 줄을 읽음. 빈 줄은 무시, 덜 채웠거나 날짜가 겹치면 안내 문구를 돌려줌
+function readRaises() {
+  const list = [], seen = new Set();
+  for (const row of document.querySelectorAll('#jRaises .raise')) {
+    const from = row.querySelector('.rFrom').value, wage = Math.min(1e6, digits(row.querySelector('.rWage').value));
+    if (!from && !wage) continue;
+    if (!RX.date.test(from) || !(wage > 0)) return { error: '시급 인상의 날짜와 시급을 모두 입력해 주세요' };
+    if (seen.has(from)) return { error: '시급 인상 날짜가 겹쳐요' };
+    seen.add(from); list.push({ from, wage });
+  }
+  return { list: list.sort((a, b) => a.from.localeCompare(b.from)) };
 }
 
 function openExtra(jobId) {
@@ -738,19 +791,25 @@ document.addEventListener('click', e => {
     case 'ruleDelete':
       if (!armed(el, '지난 기록까지 지워져요 · 한 번 더')) return;
       S.repeats = S.repeats.filter(r => r.id !== id); return done('삭제했어요');
+    case 'addRaise': $('#jRaises').insertAdjacentHTML('beforeend', raiseRow()); previewRaises(); break;
+    case 'delRaise': el.closest('.raise').remove(); break;
     case 'newJob': openJob(); break;
     case 'editJob': openJob(id); break;
     case 'saveJob': {
       const name = str($('#jName').value.trim(), 30), wage = Math.min(1e6, digits($('#jWage').value));
       if (!name) return toast('이름을 입력해 주세요');
       if (!(wage > 0)) return toast('시급을 입력해 주세요');
+      const raises = readRaises();
+      if (raises.error) return toast(raises.error);
       const color = (document.querySelector('#jColors .sel') || {}).dataset?.color;
       const v = { name, wage, color: RX.hex.test(color) ? color : PALETTE[0],
         payday: Math.round(num($('#jPayday').value, 10, 1, 31)), payNext: $('#jPayNext').value === '1',
         deduct: ['none', '33', 'ins'].includes($('#jDeduct').value) ? $('#jDeduct').value : 'none',
         size5: $('#jSize5').checked, juhyu: $('#jJuhyu').checked,
         defStart: readTime('jStart'), defEnd: readTime('jEnd'), breakMin: Math.min(1440, digits($('#jBreak').value)) };
-      if (id) Object.assign(jobById(id), v); else S.jobs.push({ id: uid(), ...v });
+      const job = id ? Object.assign(jobById(id), v) : { id: uid(), ...v };
+      if (raises.list.length) job.raises = raises.list; else delete job.raises;
+      if (!id) S.jobs.push(job);
       return done('저장했어요');
     }
     case 'delJob':

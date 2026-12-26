@@ -149,3 +149,7 @@ input[type=number]{-moz-appearance:textfield}
 .f select:disabled,.f input:disabled{opacity:.6}
 .rule.ended{opacity:.55}
 .joblist + .primary{margin-bottom:4px}
+.raise{border:1px solid var(--line);border-radius:12px;padding:10px 10px 8px;margin-bottom:8px}
+.raise .row2 .f{margin-bottom:6px;min-width:0}
+.rfoot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rfoot .note{margin:0}
